@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [decode]
+        target: [decode, recover, ops]
 
     steps:
       - name: Checkout

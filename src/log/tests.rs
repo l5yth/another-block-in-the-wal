@@ -256,6 +256,34 @@ fn creation_survives_a_crash_at_every_step() {
     assert!(steps >= 7, "creation makes at least seven storage calls");
 }
 
+/// Seeded bug 1 (DESIGN.md section 6): random search did not find an
+/// unchained CRC, so this test builds the case by hand. The open marker of
+/// the second run shifts its frames by 25 bytes; a first-run record 25
+/// bytes longer than its rewrite cancels the shift, so a stale first-run
+/// frame lands where the second run writes the record of the same index.
+/// Only the chained CRC rejects it (I1).
+#[test]
+fn a_stale_frame_with_a_matching_index_is_rejected() {
+    let sim = SimStorage::new();
+    let (mut log, _) = open(&sim);
+    log.append(&[b'a'; 33]).unwrap(); // index 7 at 81..131
+    log.append(b"old").unwrap(); // index 8 at 131..151
+    drop(log);
+    crash(&sim, &[Outcome::Tear(5), Outcome::Apply]);
+    let (mut log, recovery) = open(&sim); // cut at 81, marker at 81..106
+    assert_eq!(recovery.cut, 70);
+    log.append(&[b'x'; 8]).unwrap(); // index 7 at 106..131
+    log.append(b"new").unwrap(); // index 8 at 131..151, where "old" was
+    drop(log);
+    crash(&sim, &[Outcome::Apply, Outcome::Stale]);
+    let (log, _) = open(&sim);
+    assert_eq!(
+        payloads(&log),
+        [vec![b'x'; 8]],
+        "I1: a stale frame came back"
+    );
+}
+
 /// C4: every open appends a marker with the next epoch and syncs it.
 #[test]
 fn every_open_appends_a_synced_marker() {

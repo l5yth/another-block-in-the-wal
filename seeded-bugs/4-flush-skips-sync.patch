@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026-2027 Afri Blanck (@l5yth)
+# SPDX-License-Identifier: Apache-2.0
+#
+# Seeded bug 4 (handoff 8.2, "sync" read as "flush" under D1 C): the flush
+# does not reach storage. It writes the frontier slot but never syncs.
+# Expected failure: I2.
+# Seed: git apply seeded-bugs/4-flush-skips-sync.patch
+# Revert: git apply -R seeded-bugs/4-flush-skips-sync.patch
+
+diff --git a/src/log.rs b/src/log.rs
+index 777e1d3..55306f3 100644
+--- a/src/log.rs
++++ b/src/log.rs
+@@ -294,7 +294,7 @@ impl<S: Storage> Log<S> {
+         if self.slot.frontier == self.end {
+             return Ok(());
+         }
+-        self.storage.sync()?;
++        // Seeded bug 4: the flush never syncs.
+         let slot = Slot {
+             frontier: self.end,
+             seq: self.slot.seq.wrapping_add(1),
+@@ -302,7 +302,6 @@ impl<S: Storage> Log<S> {
+         let [even, odd] = SLOT_OFFSETS;
+         let offset = if slot.seq & 1 == 0 { even } else { odd };
+         self.storage.write_at(offset, &slot.encode())?;
+-        self.storage.sync()?;
+         self.slot = slot;
+         self.durable = self.len();
+         Ok(())

@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026-2027 Afri Blanck (@l5yth)
+# SPDX-License-Identifier: Apache-2.0
+#
+# Seeded bug 6 (handoff 8.2, "sync" read as "flush" under D1 C): the poison
+# flag is not set after a failed flush, so the log keeps going.
+# Expected failure: I7.
+# Seed: git apply seeded-bugs/6-no-poison-on-failed-flush.patch
+# Revert: git apply -R seeded-bugs/6-no-poison-on-failed-flush.patch
+
+diff --git a/src/log.rs b/src/log.rs
+index 777e1d3..196c910 100644
+--- a/src/log.rs
++++ b/src/log.rs
+@@ -186,7 +186,8 @@ impl<S: Storage> Log<S> {
+     /// leaves [`Log::durable_len`] where it was.
+     pub fn flush(&mut self) -> Result<(), Error> {
+         self.check()?;
+-        self.persist().map_err(|error| self.poison(error))
++        // Seeded bug 6: a failed flush does not poison the log.
++        self.persist().map_err(Error::Io)
+     }
+ 
+     /// The payload of the record at `index`, or `None` outside the log.
