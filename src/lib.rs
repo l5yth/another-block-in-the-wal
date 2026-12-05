@@ -19,5 +19,9 @@
 
 pub mod codec;
 mod options;
+#[cfg(feature = "sim")]
+pub mod sim;
+mod storage;
 
 pub use options::{DEFAULT_MAX_PAYLOAD, Options};
+pub use storage::{FileStorage, Storage};
