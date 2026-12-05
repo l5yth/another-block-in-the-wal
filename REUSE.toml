@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026-2027 Afri Blanck (@l5yth)
+# SPDX-License-Identifier: Apache-2.0
+
+version = 1
+
+# Files whose bytes a tool writes, so they cannot keep a comment header.
+[[annotations]]
+path = ["Cargo.lock", "proptest-regressions/**"]
+SPDX-FileCopyrightText = "2026-2027 Afri Blanck (@l5yth)"
+SPDX-License-Identifier = "Apache-2.0"
