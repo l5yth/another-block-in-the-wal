@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026-2027 Afri Blanck (@l5yth)
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "another-block-in-the-wal"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+description = "An append-only, checksummed block replay log with crash recovery."
+repository = "https://github.com/l5yth/another-block-in-the-wal"
+
+[features]
+# The crash simulator `SimStorage`, for the property tests and the fuzzers.
+sim = []
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+# Library code never panics. clippy.toml lifts the first four for tests only.
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+missing_errors_doc = "deny"

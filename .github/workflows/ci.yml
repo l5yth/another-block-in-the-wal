@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026-2027 Afri Blanck (@l5yth)
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  # Every pull request, so stacked milestone branches are checked too.
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Install reuse
+        run: pipx install reuse
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Cargo clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Cargo test
+        run: cargo test --all-features
+
+      - name: Line coverage, all tests
+        run: cargo llvm-cov --all-features --fail-under-lines 100
+
+      - name: Line coverage, unit tests alone
+        run: cargo llvm-cov --all-features --lib --fail-under-lines 100
+
+      - name: Cargo doc (warnings denied)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --all-features
+
+      - name: REUSE compliance
+        run: reuse lint
