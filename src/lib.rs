@@ -13,8 +13,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An append-only, checksummed block replay log with crash recovery.
-
+// The crate documentation is the README, so its example runs as a doctest.
+#![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
 pub mod codec;
