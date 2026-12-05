@@ -23,7 +23,7 @@
 
 use super::{
     FRAME_HEAD_LEN, Frame, FrameError, FrameHead, HEADER_LEN, Header, HeaderError, Kind,
-    MARKER_LEN, decode_frame, encode_frame,
+    MARKER_LEN, SLOT_LEN, Slot, decode_frame, encode_frame,
 };
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -123,6 +123,49 @@ fn vector_data_frame() {
             payload: b"blk",
         }
     );
+}
+
+/// The first frontier slot of a fresh log: frontier 81 (header, slots, one
+/// marker), sequence 1, and its CRC.
+#[test]
+fn vector_frontier_slot() {
+    let bytes: [u8; SLOT_LEN] = [
+        0x51, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x8a, 0x73, 0xda,
+        0xba,
+    ];
+    let slot = Slot {
+        frontier: 81,
+        seq: 1,
+    };
+    assert_eq!(slot.encode(), bytes);
+    assert_eq!(Slot::decode(bytes), Some(slot));
+}
+
+/// A slot that was never written, or has one changed byte, does not decode.
+#[test]
+fn slot_rejects_damage() {
+    assert_eq!(Slot::decode([0; SLOT_LEN]), None);
+    let mut bytes: [u8; SLOT_LEN] = Slot {
+        frontier: 81,
+        seq: 1,
+    }
+    .encode()
+    .try_into()
+    .unwrap();
+    bytes[3] ^= 0x10;
+    assert_eq!(Slot::decode(bytes), None);
+}
+
+/// The newer of two neighbouring slots wins, also across the wrap of the
+/// sequence number.
+#[test]
+fn slot_newer_than_wraps() {
+    let slot = |seq| Slot { frontier: 81, seq };
+    assert!(slot(2).newer_than(&slot(1)));
+    assert!(!slot(1).newer_than(&slot(2)));
+    assert!(!slot(1).newer_than(&slot(1)));
+    assert!(slot(0).newer_than(&slot(u32::MAX)));
+    assert!(!slot(u32::MAX).newer_than(&slot(0)));
 }
 
 /// Another magic is not a header of this format.

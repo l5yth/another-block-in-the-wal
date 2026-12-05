@@ -16,8 +16,9 @@
 //! The on-disk format: a header followed by chained frames.
 //!
 //! ```text
-//! file   := header frame*
+//! file   := header slot slot frame*
 //! header := magic[8] version:u16 reserved:u16 base_index:u64 header_crc:u32
+//! slot   := frontier:u64 seq:u32 slot_crc:u32
 //! frame  := kind:u8 len:u32 index:u64 crc:u32 payload[len]
 //! crc    := CRC32C(prev_crc || kind || len || index || payload)
 //! ```
@@ -27,6 +28,10 @@
 //! behind the predecessor it was written after. Every format version keeps
 //! magic, version, reserved, base index and header CRC at these offsets, so a
 //! header of an unknown version still verifies and is reported as such.
+//!
+//! The two slots hold the durable frontier: how far the log was synced when
+//! the slot was written. A flush overwrites the older slot, so a torn slot
+//! always leaves the other one.
 //!
 //! Nothing here does I/O, and decoding allocates nothing.
 
@@ -42,6 +47,70 @@ pub const HEADER_LEN: usize = 24;
 pub const FRAME_HEAD_LEN: usize = 17;
 /// Payload length of an open marker: its epoch as a `u64`.
 pub const MARKER_LEN: u32 = 8;
+/// Size of a frontier slot in bytes.
+pub const SLOT_LEN: usize = 16;
+/// Offsets of the two frontier slots, right after the header.
+pub const SLOT_OFFSETS: [u64; 2] = [24, 40];
+/// Offset of the first frame, after the header and the two slots.
+pub const FRAMES_START: u64 = 56;
+
+/// A frontier slot: how far the log was durable when the slot was written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot {
+    /// Length of the log that a successful sync covered.
+    pub frontier: u64,
+    /// Sequence number of the write. Of two valid slots the newer one counts.
+    pub seq: u32,
+}
+
+impl Slot {
+    /// The slot as stored: frontier, sequence, and the CRC32C of those 12
+    /// bytes.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(SLOT_LEN);
+        out.extend_from_slice(&self.frontier.to_le_bytes());
+        out.extend_from_slice(&self.seq.to_le_bytes());
+        let crc = crc32c::crc32c(&out);
+        out.extend_from_slice(&crc.to_le_bytes());
+        out
+    }
+
+    /// Decodes a stored slot: `None` when its CRC does not verify, because
+    /// the slot is torn, was never written, or was damaged.
+    pub fn decode(bytes: [u8; SLOT_LEN]) -> Option<Self> {
+        let [
+            f0,
+            f1,
+            f2,
+            f3,
+            f4,
+            f5,
+            f6,
+            f7,
+            s0,
+            s1,
+            s2,
+            s3,
+            c0,
+            c1,
+            c2,
+            c3,
+        ] = bytes;
+        let body = [f0, f1, f2, f3, f4, f5, f6, f7, s0, s1, s2, s3];
+        let slot = Self {
+            frontier: u64::from_le_bytes([f0, f1, f2, f3, f4, f5, f6, f7]),
+            seq: u32::from_le_bytes([s0, s1, s2, s3]),
+        };
+        (crc32c::crc32c(&body) == u32::from_le_bytes([c0, c1, c2, c3])).then_some(slot)
+    }
+
+    /// Whether this slot was written after `other`. Sequence numbers compare
+    /// in serial-number arithmetic, so the order survives the wrap after
+    /// `u32::MAX`: the two slots only ever hold neighbouring numbers.
+    pub fn newer_than(&self, other: &Self) -> bool {
+        self.seq.wrapping_sub(other.seq).cast_signed() > 0
+    }
+}
 
 /// What a frame carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

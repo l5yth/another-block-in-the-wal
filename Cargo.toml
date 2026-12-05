@@ -20,6 +20,11 @@ crc32c = "0.6"
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
 
+# The state machine of invariants I1 to I7 runs on the crash simulator.
+[[test]]
+name = "properties"
+required-features = ["sim"]
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"

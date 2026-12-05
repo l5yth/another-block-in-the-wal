@@ -18,10 +18,16 @@
 #![forbid(unsafe_code)]
 
 pub mod codec;
+mod error;
+mod flusher;
+mod log;
 mod options;
 #[cfg(feature = "sim")]
 pub mod sim;
 mod storage;
 
+pub use error::{Error, OpenError};
+pub use flusher::Flusher;
+pub use log::{Log, Record, Recovery};
 pub use options::{DEFAULT_MAX_PAYLOAD, Options};
 pub use storage::{FileStorage, Storage};

@@ -242,3 +242,23 @@ fn clones_share_one_disk() {
     crash(&sim, &[Outcome::Drop], Gap::Stale);
     assert_eq!(handle.image(), b"");
 }
+
+/// A fork copies the disk, pending operations included, but not the fuse,
+/// and the two disks go their own ways.
+#[test]
+fn fork_is_independent() {
+    let mut sim = synced(b"ab");
+    sim.write_at(2, b"cd").unwrap();
+    sim.arm_fuse(0, Fuse::Error);
+    let mut fork = sim.fork();
+    assert_eq!(
+        (fork.image(), fork.durable(), fork.pending()),
+        (b"abcd".to_vec(), b"ab".to_vec(), 1)
+    );
+    fork.write_at(4, b"ef").unwrap();
+    assert!(!fork.blown());
+    assert_eq!(sim.image(), b"abcd");
+    crash(&fork, &[Outcome::Apply, Outcome::Drop], Gap::Stale);
+    assert_eq!(fork.image(), b"abcd");
+    assert!(sim.len().is_err());
+}

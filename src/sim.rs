@@ -166,6 +166,23 @@ impl SimStorage {
     pub fn pending(&self) -> usize {
         self.disk.borrow().pending.len()
     }
+
+    /// An independent copy of the disk as it is now, without the fuse, so a
+    /// test can open it without disturbing the original.
+    pub fn fork(&self) -> Self {
+        let disk = self.disk.borrow();
+        let copy = Disk {
+            durable: disk.durable.clone(),
+            current: disk.current.clone(),
+            pending: disk.pending.clone(),
+            ghost: disk.ghost.clone(),
+            fuse: None,
+            blown: false,
+        };
+        Self {
+            disk: Rc::new(RefCell::new(copy)),
+        }
+    }
 }
 
 impl Storage for SimStorage {
