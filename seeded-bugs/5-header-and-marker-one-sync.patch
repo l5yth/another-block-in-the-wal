@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026-2027 Afri Blanck (@l5yth)
+# SPDX-License-Identifier: Apache-2.0
+#
+# Seeded bug 5 (handoff 8.2): the header and the first marker are written
+# under one sync. Creation no longer syncs the header alone.
+# Expected failure: open fails after a crash during creation.
+# Seed: git apply seeded-bugs/5-header-and-marker-one-sync.patch
+# Revert: git apply -R seeded-bugs/5-header-and-marker-one-sync.patch
+
+diff --git a/src/log.rs b/src/log.rs
+index 777e1d3..aab87aa 100644
+--- a/src/log.rs
++++ b/src/log.rs
+@@ -350,7 +350,7 @@ fn create<S: Storage>(storage: &mut S, base_index: u64) -> Result<Header, OpenEr
+     storage
+         .write_at(0, &header.encode())
+         .map_err(OpenError::Io)?;
+-    storage.sync().map_err(OpenError::Io)?;
++    // Seeded bug 5: the header waits for the sync of the first marker.
+     Ok(header)
+ }
+ 

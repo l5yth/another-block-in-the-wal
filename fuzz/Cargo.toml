@@ -12,13 +12,27 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
-another-block-in-the-wal = { path = ".." }
+another-block-in-the-wal = { path = "..", features = ["sim"] }
 arbitrary = "1"
 libfuzzer-sys = "0.4"
 
 [[bin]]
 name = "decode"
 path = "fuzz_targets/decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recover"
+path = "fuzz_targets/recover.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ops"
+path = "fuzz_targets/ops.rs"
 test = false
 doc = false
 bench = false

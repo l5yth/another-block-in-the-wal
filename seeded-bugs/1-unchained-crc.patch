@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026-2027 Afri Blanck (@l5yth)
+# SPDX-License-Identifier: Apache-2.0
+#
+# Seeded bug 1 (handoff 8.2): the CRC is not chained. A frame's CRC covers
+# only its own fields, so a frame verifies behind any predecessor.
+# Expected failure: I1, a stale frame is accepted after a different frame.
+# Seed: git apply seeded-bugs/1-unchained-crc.patch
+# Revert: git apply -R seeded-bugs/1-unchained-crc.patch
+
+diff --git a/src/codec.rs b/src/codec.rs
+index 1398dff..e08f015 100644
+--- a/src/codec.rs
++++ b/src/codec.rs
+@@ -403,7 +403,9 @@ fn check_len(kind: Kind, len: u32, max_payload: u32) -> Result<(), FrameError> {
+ 
+ /// CRC32C of `prev_crc || kind || len || index || payload`.
+ fn frame_crc(prev_crc: u32, kind: Kind, len: u32, index: u64, payload: &[u8]) -> u32 {
+-    let mut crc = crc32c::crc32c(&prev_crc.to_le_bytes());
++    // Seeded bug 1: the CRC ignores the frame before it.
++    let _ = prev_crc;
++    let mut crc = crc32c::crc32c(&[0; 4]);
+     crc = crc32c::crc32c_append(crc, &[kind as u8]);
+     crc = crc32c::crc32c_append(crc, &len.to_le_bytes());
+     crc = crc32c::crc32c_append(crc, &index.to_le_bytes());

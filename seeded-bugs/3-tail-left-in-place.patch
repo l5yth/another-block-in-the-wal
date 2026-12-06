@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026-2027 Afri Blanck (@l5yth)
+# SPDX-License-Identifier: Apache-2.0
+#
+# Seeded bug 3 (handoff 8.2): recovery leaves the faulty tail in place and
+# appends after it.
+# Expected failure: I2, a synced record is lost on the next recovery.
+# Seed: git apply seeded-bugs/3-tail-left-in-place.patch
+# Revert: git apply -R seeded-bugs/3-tail-left-in-place.patch
+
+diff --git a/src/log.rs b/src/log.rs
+index 777e1d3..cdfa5a8 100644
+--- a/src/log.rs
++++ b/src/log.rs
+@@ -126,9 +126,7 @@ impl<S: Storage> Log<S> {
+         };
+         let slot = read_frontier(&storage, len)?;
+         let scan = scan(&storage, &header, len, slot.frontier, options.max_payload)?;
+-        if scan.fault.is_some() {
+-            storage.truncate(scan.end).map_err(OpenError::Io)?;
+-        }
++        // Seeded bug 3: the faulty tail stays, and the log goes on after it.
+         let recovery = Recovery {
+             frames: scan.frames,
+             cut: len.saturating_sub(scan.end),
+@@ -139,7 +137,7 @@ impl<S: Storage> Log<S> {
+             max_payload: options.max_payload,
+             base_index: header.base_index,
+             entries: scan.entries,
+-            end: scan.end,
++            end: len.max(scan.end),
+             last_crc: scan.last_crc,
+             slot,
+             durable: 0,
