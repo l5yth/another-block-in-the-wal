@@ -5,6 +5,14 @@ version = 1
 
 # Files whose bytes a tool writes, so they cannot keep a comment header.
 [[annotations]]
-path = ["Cargo.lock", "proptest-regressions/**"]
+path = ["Cargo.lock", "fuzz/Cargo.lock", "proptest-regressions/**"]
+SPDX-FileCopyrightText = "2026-2027 Afri Blanck (@l5yth)"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Fuzzer output, ignored by git. reuse lint asks git for ignored files with
+# --no-empty-directory, which omits ignored folders inside a fuzz/ folder that
+# is not yet committed, so it would otherwise flag them.
+[[annotations]]
+path = ["fuzz/target/**", "fuzz/corpus/**", "fuzz/artifacts/**", "fuzz/coverage/**"]
 SPDX-FileCopyrightText = "2026-2027 Afri Blanck (@l5yth)"
 SPDX-License-Identifier = "Apache-2.0"

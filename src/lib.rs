@@ -17,6 +17,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod codec;
 mod options;
 
 pub use options::{DEFAULT_MAX_PAYLOAD, Options};

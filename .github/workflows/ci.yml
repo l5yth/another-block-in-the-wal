@@ -53,3 +53,31 @@ jobs:
 
       - name: REUSE compliance
         run: reuse lint
+
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [decode]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustfmt, clippy
+
+      - name: Install cargo-fuzz
+        run: cargo install --locked cargo-fuzz
+
+      - name: Check formatting of the fuzz crate
+        run: cargo fmt --check --manifest-path fuzz/Cargo.toml
+
+      - name: Cargo clippy on the fuzz crate
+        run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+
+      - name: Fuzz smoke run, 60 seconds
+        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=60 -malloc_limit_mb=64
