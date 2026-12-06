@@ -62,8 +62,9 @@ writes stay pending and a later sync may still persist them. Real kernels
 can drop dirty pages after a failed fsync while reads keep serving them
 ([PostgreSQL wiki](https://wiki.postgresql.org/wiki/Fsync_Errors),
 [LWN](https://lwn.net/Articles/752063/)), and the simulator does not model
-that. The log does what a process can: after any I/O error it refuses every
-call until it is opened again (`log::tests::an_io_error_poisons_the_log`,
+that. The log does what a process can: after any I/O error, `append`,
+`flush` and `read` fail and `iter_from` yields only errors until it is
+opened again (`log::tests::an_io_error_poisons_the_log`,
 `log::tests::a_read_error_poisons_the_log`,
 `log::tests::failed_flush_keeps_the_watermark_and_poisons`;
 `sim::tests::failed_sync_leaves_writes_pending` pins the simulator's side).
@@ -155,13 +156,14 @@ modelled crash, `open` succeeds and returns `R`.
 | I4 | Continuity | Appends continue at index `len(R)`. I1 to I3 hold across any number of crash cycles, with `A` reset to `R` after each. | state machine |
 | I5 | Read-back | Without a crash, iteration from the base index returns exactly `A`. | state machine, after every step without an armed fuse |
 | I6 | Total decoder | For arbitrary bytes, decoding and `open` never panic and never allocate a data payload past the cap or a marker payload past its fixed 8 bytes. A frame is accepted only if kind, length, index and chained CRC verify, and it re-encodes to the same bytes. | `codec::tests::i6_*`; fuzz targets `decode` and `recover` |
-| I7 | Poison | After an injected I/O error every call fails, and a reopen still satisfies I1 and I2. | state machine; `log::tests::an_io_error_poisons_the_log` |
+| I7 | Poison | After an injected I/O error every call fails, and a reopen still satisfies I1 and I2. | state machine; `log::tests::an_io_error_poisons_the_log`, `log::tests::a_read_error_poisons_the_log`, `log::tests::failed_flush_keeps_the_watermark_and_poisons` |
 
-The state machine (`tests/machine/mod.rs`) starts from empty storage and
-generates opens, appends, flushes, clean reopens, crashes and armed fuses.
-It checks the invariants after every step and keeps the seeds of failures
-in `proptest-regressions/properties.txt`. Most payloads come from four fixed
-ones, so identical and equal-length rewrites are common.
+The state machine (`tests/machine/mod.rs`) starts from empty storage, runs
+opens, appends, flushes, clean reopens, crashes and armed fuses, and checks
+the invariants after every step. `tests/properties.rs` and the fuzz target
+`ops` generate those operations; most payloads come from four fixed ones,
+so identical and equal-length rewrites are common. `tests/properties.rs`
+keeps the seeds of failures in `proptest-regressions/properties.txt`.
 
 ## 5. Decisions D1 to D3, in Afri's words
 
@@ -177,8 +179,8 @@ What the answers changed:
   amended the plan. The log stays single-threaded, and `flush` is one step
   of the flusher; one optional thread in `src/flusher.rs` owns the log
   behind one `Mutex` and runs that step on a timer. The state machine calls
-  `flush` itself, so every test stays deterministic, and one directed test
-  covers the thread (`flusher::tests`). The budget of library code rose
+  `flush` itself, so every test stays deterministic, and four directed tests
+  cover the flusher (`flusher::tests`). The budget of library code rose
   from 600 to 900 lines.
 - **D2 C** added the two frontier slots to the format (section 3), and the
   errors `OpenError::Frontier` and `OpenError::Corrupt`.
@@ -287,8 +289,9 @@ Known limits:
   (`log::tests::every_open_appends_a_synced_marker`).
 - **Offset table in memory.** One entry per record, its offset and the CRC
   it chains to, 16 bytes with padding
-  (`log::tests::an_offset_table_entry_takes_16_bytes`): a log of a billion
-  records needs 16 GB of memory to open.
+  (`log::tests::an_offset_table_entry_takes_16_bytes`), plus the spare
+  capacity of the `Vec` that holds them: a log of a billion records needs
+  at least 16 GB of memory to open.
 - **Failed syncs.** The simulator lets a later sync persist what a failed
   one left pending (section 2,
   `sim::tests::failed_sync_leaves_writes_pending`). Against a kernel that
@@ -309,7 +312,8 @@ Known limits:
   (`log::tests::index_space_runs_out`).
 - **Simulator.** Stale bytes reach one write back: what the range held just
   before the write was issued, nothing older (`sim::tests::outcome_stale`,
-  `sim::tests::stale_bytes_include_an_earlier_pending_write`). The
+  `sim::tests::stale_bytes_include_an_earlier_pending_write`,
+  `sim::tests::stale_bytes_reach_one_write_back`). The
   simulated disk holds at most 1 GiB (`grep -n 'const MAX_DISK'
   src/sim.rs`); a span past it fails instead of exhausting memory
   (`sim::tests::span_beyond_the_disk_fails`).

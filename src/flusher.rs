@@ -48,8 +48,8 @@ struct Shared<S: Storage> {
 impl<S: Storage + Send + 'static> Flusher<S> {
     /// Moves `log` behind a lock and starts a thread that flushes it every
     /// `interval`. A failed flush poisons the log, as a failed
-    /// [`Log::flush`] does, and every later call on it sees
-    /// [`Error::Poisoned`].
+    /// [`Log::flush`] does: `append`, `flush` and `read` then fail on it with
+    /// [`Error::Poisoned`], and `iter_from` yields only that error.
     ///
     /// # Errors
     ///

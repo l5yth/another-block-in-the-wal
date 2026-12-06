@@ -24,8 +24,9 @@ pub struct Options {
     /// Index of the first data record when the log is created. An existing
     /// log keeps the base index stored in its header.
     pub base_index: u64,
-    /// Largest payload a frame may carry, in bytes. A frame that claims more
-    /// is rejected before anything is allocated for it.
+    /// Largest payload a data record may carry, in bytes. A data frame that
+    /// claims more is rejected before anything is allocated for it; an open
+    /// marker is checked against its fixed 8 bytes instead.
     pub max_payload: u32,
 }
 

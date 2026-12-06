@@ -119,6 +119,18 @@ fn two_flushes() -> SimStorage {
     sim
 }
 
+/// C6: on a poisoned log that holds one record, at index 7, `append`,
+/// `flush` and `read` fail, and `iter_from` yields only errors: one error
+/// from index 0, and nothing from index 8, past the last record.
+fn assert_poisoned(log: &mut Log<SimStorage>) {
+    assert!(matches!(log.append(b"ghi"), Err(Error::Poisoned)));
+    assert!(matches!(log.flush(), Err(Error::Poisoned)));
+    assert!(matches!(log.read(7), Err(Error::Poisoned)));
+    let items: Vec<_> = log.iter_from(0).collect();
+    assert!(matches!(items.as_slice(), [Err(Error::Poisoned)]));
+    assert_eq!(log.iter_from(8).count(), 0);
+}
+
 /// C3: empty storage gets a header, a frontier slot and the first marker.
 #[test]
 fn create_on_empty_storage() {
@@ -373,8 +385,36 @@ fn faults_above_the_frontier_are_cut() {
     assert_eq!(payloads(&log), [b"abc"]);
 }
 
-/// C6: an injected I/O error poisons the log; every later call fails until
-/// the storage is opened again, and the reopened log keeps what was written.
+/// C8: a fault above the frontier, not only at it, is cut. The frontier is
+/// 101, where `de` starts, which no flush covered; the zeros behind `de`
+/// are cut at 120, and `de` is kept.
+#[test]
+fn a_fault_past_an_unflushed_record_is_cut() {
+    let sim = SimStorage::new();
+    let (mut log, _) = open(&sim);
+    log.append(b"abc").unwrap();
+    log.flush().unwrap();
+    log.append(b"de").unwrap();
+    drop(log);
+    let newest = Slot {
+        frontier: 101,
+        seq: 2,
+    };
+    assert_eq!(slots(&sim)[0], Some(newest));
+    poke(&sim, 120, &[0; 20], false);
+    let (log, recovery) = open(&sim);
+    let expected = Recovery {
+        frames: 3,
+        cut: 20,
+        fault: Some(FrameError::Kind(0)),
+    };
+    assert_eq!(recovery, expected);
+    assert_eq!(payloads(&log), [b"abc".to_vec(), b"de".to_vec()]);
+}
+
+/// C6: an injected I/O error in `append` poisons the log: `append`,
+/// `flush` and `read` fail and `iter_from` yields only errors until the
+/// storage is opened again, and the reopened log keeps what was written.
 #[test]
 fn an_io_error_poisons_the_log() {
     let sim = SimStorage::new();
@@ -382,19 +422,14 @@ fn an_io_error_poisons_the_log() {
     log.append(b"abc").unwrap();
     sim.arm_fuse(0, Fuse::Error);
     assert!(matches!(log.append(b"def"), Err(Error::Io(_))));
-    assert!(matches!(log.append(b"ghi"), Err(Error::Poisoned)));
-    assert!(matches!(log.flush(), Err(Error::Poisoned)));
-    assert!(matches!(log.read(7), Err(Error::Poisoned)));
-    assert!(matches!(
-        log.iter_from(0).next(),
-        Some(Err(Error::Poisoned))
-    ));
+    assert_poisoned(&mut log);
     drop(log);
     let (log, _) = open(&sim);
     assert_eq!(payloads(&log), [b"abc"]);
 }
 
-/// C6: a read error poisons the log as well.
+/// C6: an I/O error in `read`, or in the read behind an item of
+/// `iter_from`, poisons the log as well.
 #[test]
 fn a_read_error_poisons_the_log() {
     let sim = SimStorage::new();
@@ -402,7 +437,14 @@ fn a_read_error_poisons_the_log() {
     log.append(b"abc").unwrap();
     sim.arm_fuse(0, Fuse::Error);
     assert!(matches!(log.read(7), Err(Error::Io(_))));
-    assert!(matches!(log.read(7), Err(Error::Poisoned)));
+    assert_poisoned(&mut log);
+    let sim = SimStorage::new();
+    let (mut log, _) = open(&sim);
+    log.append(b"abc").unwrap();
+    sim.arm_fuse(0, Fuse::Error);
+    let first = log.iter_from(0).next();
+    assert!(matches!(first, Some(Err(Error::Io(_)))));
+    assert_poisoned(&mut log);
 }
 
 /// C7: an appended record is pending until a flush, which syncs, writes the
@@ -449,7 +491,7 @@ fn failed_flush_keeps_the_watermark_and_poisons() {
         sim.arm_fuse(step, Fuse::Error);
         assert!(matches!(log.flush(), Err(Error::Io(_))), "step {step}");
         assert_eq!(log.durable_len(), 0);
-        assert!(matches!(log.flush(), Err(Error::Poisoned)));
+        assert_poisoned(&mut log);
     }
 }
 

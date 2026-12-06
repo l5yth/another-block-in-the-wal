@@ -24,7 +24,7 @@ Checked by the state machine `tests/machine/mod.rs`, run by `tests/properties.rs
 Bytes covered by a successful sync survive unchanged.
 Each unsynced write is dropped, applied, torn, or replaced by random or stale bytes on its own, and each unsynced truncation is dropped or applied.
 
-The simulator `SimStorage` (feature `sim`) models exactly these outcomes; `src/sim/tests.rs` has one test per outcome.
+The simulator `SimStorage` (feature `sim`) models exactly these outcomes, random or stale bytes in a gap left under a later applied write, and a fuse that fails the k-th storage call from now with an I/O error or a crash; `src/sim/tests.rs` has one test for each.
 
 ## Format
 
@@ -41,7 +41,7 @@ kind   := 1 record | 2 open marker, whose payload is the epoch as u64
 
 - The first frame chains to `header_crc`, every later frame to the frame before it.
 - Every open appends an open marker with the next epoch and flushes it.
-- The valid slot with the newer sequence holds the durable frontier. A fault below it fails `open`; a fault at or above it is cut (`log::tests::frontier_comes_from_the_newer_slot`, `log::tests::a_changed_synced_byte_fails_open`, `log::tests::faults_above_the_frontier_are_cut`).
+- The valid slot with the newer sequence holds the durable frontier. A fault below it fails `open`; a fault at or above it is cut (`log::tests::frontier_comes_from_the_newer_slot`, `log::tests::a_changed_synced_byte_fails_open`, `log::tests::faults_above_the_frontier_are_cut`, `log::tests::a_fault_past_an_unflushed_record_is_cut`).
 - A data frame's `len` is checked against the cap, 16 MiB by default, and a marker's against its fixed 8 bytes, before anything is allocated (`codec::tests::data_over_cap_rejected_from_head_alone`, `codec::tests::marker_len_other_than_8_rejected`, `options::tests::defaults_match_spec`).
 
 Byte vectors: `codec::tests::vector_header`, `vector_frontier_slot`, `vector_marker_frame`, `vector_data_frame`.
@@ -100,11 +100,11 @@ git apply -R seeded-bugs/4-flush-skips-sync.patch
 
 - One file, no pruning: the log grows until the disk is full. Only recovery in `open` shortens it, by cutting a faulty tail above the frontier (`log::tests::recovery_cuts_a_torn_tail`); `open` holds the one `truncate` call (`grep -n truncate src/log.rs`).
 - Every open appends one open marker of 25 bytes (`log::tests::every_open_appends_a_synced_marker`).
-- The offset table stays in memory: 16 bytes per record (`log::tests::an_offset_table_entry_takes_16_bytes`).
+- The offset table stays in memory: one 16-byte entry per record, plus the spare capacity of its `Vec` (`log::tests::an_offset_table_entry_takes_16_bytes`).
 - One writer. `Flusher` runs the only thread (`grep -rlE 'std::thread|Mutex' src` lists only `src/flusher.rs` and its tests).
 - A changed byte in a frame below the durable frontier makes `open` fail with that frame's offset; it is never repaired (`log::tests::a_changed_synced_byte_fails_open`).
 - A damaged frontier slot falls back to the other slot (`log::tests::a_torn_newer_slot_falls_back_to_the_other`). With both slots damaged, `open` cuts at a damaged frame instead of failing (`log::tests::losing_both_slots_cuts_a_damaged_synced_frame`).
-- After any I/O error every call fails until the log is opened again (`log::tests::an_io_error_poisons_the_log`, `log::tests::a_read_error_poisons_the_log`, `log::tests::failed_flush_keeps_the_watermark_and_poisons`).
+- After any I/O error, `append`, `flush` and `read` fail and `iter_from` yields only errors until the log is opened again (`log::tests::an_io_error_poisons_the_log`, `log::tests::a_read_error_poisons_the_log`, `log::tests::failed_flush_keeps_the_watermark_and_poisons`).
 - Tested on Linux only: CI runs on `ubuntu-latest` (`grep -n runs-on .github/workflows/ci.yml`). `FileStorage` builds on Unix targets only (`grep -n os::unix src/storage.rs`).
 - Non-goals: encryption, compression, authentication, performance claims.
 

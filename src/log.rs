@@ -72,8 +72,9 @@ struct Scan {
 ///
 /// [`Log::append`] writes a record and leaves it pending; [`Log::flush`]
 /// makes every pending record durable and advances [`Log::durable_len`].
-/// Any I/O error poisons the log: every later call fails with
-/// [`Error::Poisoned`] until the storage is opened again.
+/// Any I/O error poisons the log: `append`, `flush` and `read` fail with
+/// [`Error::Poisoned`], and `iter_from` yields only that error, until the
+/// storage is opened again.
 #[derive(Debug)]
 pub struct Log<S: Storage> {
     /// The bytes.

@@ -265,6 +265,10 @@ impl Machine {
                 matches!(read, Err(Error::Poisoned)),
                 "I7: read returned {read:?}"
             );
+            let item = log
+                .iter_from(self.options.base_index)
+                .find(|item| !matches!(item, Err(Error::Poisoned)));
+            ensure!(item.is_none(), "I7: iter_from yielded {item:?}");
             let append = log.append(b"probe");
             ensure!(
                 matches!(append, Err(Error::Poisoned)),
