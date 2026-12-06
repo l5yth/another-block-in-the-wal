@@ -17,7 +17,7 @@ After any crash the crash model allows, `Log::open` succeeds and returns the rec
 - **Durability (I2).** `R` holds every record that the last successful `flush` or `open` covered.
 - **Idempotence (I3).** Opening the log again cuts nothing and returns `R` again.
 
-Checked by the state machine `tests/machine/mod.rs`, run by `tests/properties.rs` and the fuzz target `ops`, and by the fuzz target `recover`.
+Checked by the state machine `tests/machine/mod.rs`, run by `tests/properties.rs` and the fuzz target `ops`. The fuzz target `recover` checks I3 on arbitrary file images.
 
 ## Crash model
 
@@ -42,7 +42,7 @@ kind   := 1 record | 2 open marker, whose payload is the epoch as u64
 - The first frame chains to `header_crc`, every later frame to the frame before it.
 - Every open appends an open marker with the next epoch and flushes it.
 - The valid slot with the newer sequence holds the durable frontier. A fault below it fails `open`; a fault at or above it is cut (`log::tests::frontier_comes_from_the_newer_slot`, `log::tests::a_changed_synced_byte_fails_open`, `log::tests::faults_above_the_frontier_are_cut`).
-- A frame's `len` is checked against the cap, 16 MiB by default, before anything is allocated (`codec::tests::data_over_cap_rejected_from_head_alone`).
+- A data frame's `len` is checked against the cap, 16 MiB by default, and a marker's against its fixed 8 bytes, before anything is allocated (`codec::tests::data_over_cap_rejected_from_head_alone`, `codec::tests::marker_len_other_than_8_rejected`, `options::tests::defaults_match_spec`).
 
 Byte vectors: `codec::tests::vector_header`, `vector_frontier_slot`, `vector_marker_frame`, `vector_data_frame`.
 
@@ -104,8 +104,8 @@ git apply -R seeded-bugs/4-flush-skips-sync.patch
 - One writer. `Flusher` runs the only thread (`grep -rlE 'std::thread|Mutex' src` lists only `src/flusher.rs` and its tests).
 - A changed byte in a frame below the durable frontier makes `open` fail with that frame's offset; it is never repaired (`log::tests::a_changed_synced_byte_fails_open`).
 - A damaged frontier slot falls back to the other slot (`log::tests::a_torn_newer_slot_falls_back_to_the_other`). With both slots damaged, `open` cuts at a damaged frame instead of failing (`log::tests::losing_both_slots_cuts_a_damaged_synced_frame`).
-- After a failed flush every call fails until the log is opened again (`log::tests::failed_flush_keeps_the_watermark_and_poisons`).
-- Linux only: `FileStorage` uses `std::os::unix` (`grep -n os::unix src/storage.rs`).
+- After any I/O error every call fails until the log is opened again (`log::tests::an_io_error_poisons_the_log`, `log::tests::a_read_error_poisons_the_log`, `log::tests::failed_flush_keeps_the_watermark_and_poisons`).
+- Tested on Linux only: CI runs on `ubuntu-latest` (`grep -n runs-on .github/workflows/ci.yml`). `FileStorage` builds on Unix targets only (`grep -n os::unix src/storage.rs`).
 - Non-goals: encryption, compression, authentication, performance claims.
 
 ## Role model

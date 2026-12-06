@@ -63,8 +63,9 @@ can drop dirty pages after a failed fsync while reads keep serving them
 ([PostgreSQL wiki](https://wiki.postgresql.org/wiki/Fsync_Errors),
 [LWN](https://lwn.net/Articles/752063/)), and the simulator does not model
 that. The log does what a process can: after any I/O error it refuses every
-call until it is opened again
-(`log::tests::failed_flush_keeps_the_watermark_and_poisons`;
+call until it is opened again (`log::tests::an_io_error_poisons_the_log`,
+`log::tests::a_read_error_poisons_the_log`,
+`log::tests::failed_flush_keeps_the_watermark_and_poisons`;
 `sim::tests::failed_sync_leaves_writes_pending` pins the simulator's side).
 Section 7 states what is left.
 
@@ -97,9 +98,11 @@ syncs it before writing past it (finding 1 in section 6).
 
 **Frames.** `kind` is never 0, so a zero-filled region never parses
 (`codec::tests::kind_zero_rejected`); RocksDB reserves record type 0 for
-preallocated space for the same reason. `len` is checked against the cap
-from the 17-byte head alone, before the payload is read or allocated
-(`codec::tests::data_over_cap_rejected_from_head_alone`, and the fuzz
+preallocated space for the same reason. A data frame's `len` is checked
+against the cap, a marker's against its fixed 8 bytes, from the 17-byte
+head alone, before the payload is read or allocated
+(`codec::tests::data_over_cap_rejected_from_head_alone`,
+`codec::tests::marker_len_other_than_8_rejected`, and the fuzz
 targets with a 4 KiB cap under `-malloc_limit_mb=64`). `index` keeps record
 indices contiguous from the base index. The CRC is chained: it covers the
 CRC of the frame before, so a frame verifies only behind the predecessor it
@@ -151,7 +154,7 @@ modelled crash, `open` succeeds and returns `R`.
 | I3 | Idempotence | Closing and opening again cuts nothing and returns `R`. | state machine, on a fork of the disk; fuzz target `recover` |
 | I4 | Continuity | Appends continue at index `len(R)`. I1 to I3 hold across any number of crash cycles, with `A` reset to `R` after each. | state machine |
 | I5 | Read-back | Without a crash, iteration from the base index returns exactly `A`. | state machine, after every step without an armed fuse |
-| I6 | Total decoder | For arbitrary bytes, decoding and `open` never panic and never allocate past the cap. A frame is accepted only if kind, length, index and chained CRC verify, and it re-encodes to the same bytes. | `codec::tests::i6_*`; fuzz targets `decode` and `recover` |
+| I6 | Total decoder | For arbitrary bytes, decoding and `open` never panic and never allocate a data payload past the cap or a marker payload past its fixed 8 bytes. A frame is accepted only if kind, length, index and chained CRC verify, and it re-encodes to the same bytes. | `codec::tests::i6_*`; fuzz targets `decode` and `recover` |
 | I7 | Poison | After an injected I/O error every call fails, and a reopen still satisfies I1 and I2. | state machine; `log::tests::an_io_error_poisons_the_log` |
 
 The state machine (`tests/machine/mod.rs`) starts from empty storage and
@@ -307,7 +310,8 @@ Known limits:
 - **Simulator.** Stale bytes reach one write back: what the range held just
   before the write was issued, nothing older (`sim::tests::outcome_stale`,
   `sim::tests::stale_bytes_include_an_earlier_pending_write`). The
-  simulated disk holds at most 1 GiB
+  simulated disk holds at most 1 GiB (`grep -n 'const MAX_DISK'
+  src/sim.rs`); a span past it fails instead of exhausting memory
   (`sim::tests::span_beyond_the_disk_fails`).
 - **Fuzz depth.** How far the fuzzers get past the CRC checks is not
   measured; `cargo +nightly fuzz coverage decode` needs the nightly

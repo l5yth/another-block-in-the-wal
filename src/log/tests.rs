@@ -454,7 +454,8 @@ fn failed_flush_keeps_the_watermark_and_poisons() {
 }
 
 /// C8: the frontier comes from the newer slot, so a fault between the two
-/// frontiers fails open instead of being cut.
+/// frontiers fails open instead of being cut. Byte 118 belongs to the frame
+/// at 101: under the older frontier, 101, that frame would be cut.
 #[test]
 fn frontier_comes_from_the_newer_slot() {
     let sim = two_flushes();
@@ -470,6 +471,20 @@ fn frontier_comes_from_the_newer_slot() {
     let (log, recovery) = open(&sim);
     assert_eq!(recovery.cut, 0);
     assert_eq!(payloads(&log), [b"abc".to_vec(), b"de".to_vec()]);
+
+    let sim = two_flushes();
+    poke(&sim, 118, b"X", true);
+    let opened = Log::open(sim, OPTIONS);
+    assert!(
+        matches!(
+            opened,
+            Err(OpenError::Corrupt {
+                offset: 101,
+                fault: FrameError::Crc
+            })
+        ),
+        "{opened:?}"
+    );
 }
 
 /// C8: a damaged newer slot leaves the older one, and the frames above its
