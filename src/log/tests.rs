@@ -173,19 +173,26 @@ fn invalid_header_on_longer_storage_fails() {
 }
 
 /// C3: a verified header of another version, or with a nonzero reserved
-/// field, is a hard error even on storage no longer than a header.
+/// field, is a hard error at any length: on storage of exactly a header and
+/// on longer storage.
 #[test]
 fn unknown_version_or_reserved_fails_at_any_length() {
-    let opened = Log::open(synced(&header_bytes(2, 0)), OPTIONS);
-    assert!(matches!(
-        opened,
-        Err(OpenError::Header(HeaderError::Version(2)))
-    ));
-    let opened = Log::open(synced(&header_bytes(1, 5)), OPTIONS);
-    assert!(matches!(
-        opened,
-        Err(OpenError::Header(HeaderError::Reserved(5)))
-    ));
+    for tail in [&[][..], &[0xaa; 40][..]] {
+        let mut bytes = header_bytes(2, 0);
+        bytes.extend_from_slice(tail);
+        let opened = Log::open(synced(&bytes), OPTIONS);
+        assert!(matches!(
+            opened,
+            Err(OpenError::Header(HeaderError::Version(2)))
+        ));
+        let mut bytes = header_bytes(1, 5);
+        bytes.extend_from_slice(tail);
+        let opened = Log::open(synced(&bytes), OPTIONS);
+        assert!(matches!(
+            opened,
+            Err(OpenError::Header(HeaderError::Reserved(5)))
+        ));
+    }
 }
 
 /// Finding 1 (DESIGN.md section 6), the minimal counterexample of the M3
@@ -466,7 +473,8 @@ fn frontier_comes_from_the_newer_slot() {
 }
 
 /// C8: a damaged newer slot leaves the older one, and the frames above its
-/// frontier still verify.
+/// frontier still verify. The older frontier, 101, is the one in force: a
+/// changed byte below it fails open, where no frontier at all would cut it.
 #[test]
 fn a_torn_newer_slot_falls_back_to_the_other() {
     let sim = two_flushes();
@@ -474,6 +482,40 @@ fn a_torn_newer_slot_falls_back_to_the_other() {
     let (log, recovery) = open(&sim);
     assert_eq!((recovery.cut, recovery.fault), (0, None));
     assert_eq!(payloads(&log), [b"abc".to_vec(), b"de".to_vec()]);
+
+    let sim = two_flushes();
+    poke(&sim, 40, &[0xff; SLOT_LEN], true);
+    poke(&sim, 98, b"X", true);
+    let opened = Log::open(sim, OPTIONS);
+    assert!(
+        matches!(
+            opened,
+            Err(OpenError::Corrupt {
+                offset: 81,
+                fault: FrameError::Crc
+            })
+        ),
+        "{opened:?}"
+    );
+}
+
+/// DESIGN.md section 7: with both slots damaged no frontier is left, so a
+/// changed byte in a synced frame is cut as a tail, as D2 A would cut it.
+#[test]
+fn losing_both_slots_cuts_a_damaged_synced_frame() {
+    let sim = two_flushes();
+    poke(&sim, 24, &[0xff; SLOT_LEN], true);
+    poke(&sim, 40, &[0xff; SLOT_LEN], true);
+    poke(&sim, 98, b"X", true);
+    let (log, recovery) = open(&sim);
+    assert_eq!((recovery.cut, recovery.fault), (39, Some(FrameError::Crc)));
+    assert!(payloads(&log).is_empty());
+}
+
+/// DESIGN.md section 7: an entry of the offset table takes 16 bytes.
+#[test]
+fn an_offset_table_entry_takes_16_bytes() {
+    assert_eq!(std::mem::size_of::<super::Entry>(), 16);
 }
 
 /// C8: a changed byte below the frontier fails open with its offset, and

@@ -41,8 +41,8 @@ kind   := 1 record | 2 open marker, whose payload is the epoch as u64
 
 - The first frame chains to `header_crc`, every later frame to the frame before it.
 - Every open appends an open marker with the next epoch and flushes it.
-- The valid slot with the newer sequence holds the durable frontier. A fault below it fails `open`; a fault at or above it is cut.
-- A frame's `len` is checked against the cap, 16 MiB by default, before anything is allocated.
+- The valid slot with the newer sequence holds the durable frontier. A fault below it fails `open`; a fault at or above it is cut (`log::tests::frontier_comes_from_the_newer_slot`, `log::tests::a_changed_synced_byte_fails_open`, `log::tests::faults_above_the_frontier_are_cut`).
+- A frame's `len` is checked against the cap, 16 MiB by default, before anything is allocated (`codec::tests::data_over_cap_rejected_from_head_alone`).
 
 Byte vectors: `codec::tests::vector_header`, `vector_frontier_slot`, `vector_marker_frame`, `vector_data_frame`.
 
@@ -89,21 +89,24 @@ Seed a bug, watch a test fail, revert it:
 
 ```sh
 git apply seeded-bugs/4-flush-skips-sync.patch
-PROPTEST_CASES=100000 cargo test --all-features --test properties
+PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 PROPTEST_CASES=100000 cargo test --all-features --test properties
 git apply -R seeded-bugs/4-flush-skips-sync.patch
 ```
 
+`PROPTEST_DISABLE_FAILURE_PERSISTENCE=1` keeps the seeded bug's failing seed out of `proptest-regressions/`.
 `DESIGN.md` section 6 lists the catching command and counterexample of all six bugs.
 
 ## Limits and non-goals
 
-- One file, no pruning: the log grows until the disk is full.
+- One file, no pruning: the log grows until the disk is full. Only recovery in `open` shortens it, by cutting a faulty tail above the frontier (`log::tests::recovery_cuts_a_torn_tail`); `open` holds the one `truncate` call (`grep -n truncate src/log.rs`).
 - Every open appends one open marker of 25 bytes (`log::tests::every_open_appends_a_synced_marker`).
-- The offset table stays in memory: one entry per record.
-- One writer. `Flusher` runs the only thread, in `src/flusher.rs`.
-- Bytes that a sync covered and that change afterwards make `open` fail; they are never repaired (`log::tests::a_changed_synced_byte_fails_open`).
+- The offset table stays in memory: 16 bytes per record (`log::tests::an_offset_table_entry_takes_16_bytes`).
+- One writer. `Flusher` runs the only thread (`grep -rlE 'std::thread|Mutex' src` lists only `src/flusher.rs` and its tests).
+- A changed byte in a frame below the durable frontier makes `open` fail with that frame's offset; it is never repaired (`log::tests::a_changed_synced_byte_fails_open`).
+- A damaged frontier slot falls back to the other slot (`log::tests::a_torn_newer_slot_falls_back_to_the_other`). With both slots damaged, `open` cuts at a damaged frame instead of failing (`log::tests::losing_both_slots_cuts_a_damaged_synced_frame`).
 - After a failed flush every call fails until the log is opened again (`log::tests::failed_flush_keeps_the_watermark_and_poisons`).
-- Linux only. No encryption, compression or authentication. No performance claims.
+- Linux only: `FileStorage` uses `std::os::unix` (`grep -n os::unix src/storage.rs`).
+- Non-goals: encryption, compression, authentication, performance claims.
 
 ## Role model
 

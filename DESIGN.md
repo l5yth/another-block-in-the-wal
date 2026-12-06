@@ -46,9 +46,13 @@ and it shares no code with zksync-os-server.
 `SimStorage` (feature `sim`) implements exactly this. A crash is a value:
 one `Outcome` per pending operation (`Drop`, `Apply`, `Tear(n)`,
 `Random(seed)`, `Stale`) and one `Gap` fill, so proptest can shrink it and a
-seed replays it. Stale bytes are what the range held just before the write:
-the current bytes, else bytes a truncation cut off, else zeros. A dropped
-write never returns as stale bytes, since it never reached a disk. A fuse
+seed replays it. Stale bytes are what the range held just before the write
+was issued: the current bytes, an earlier pending write to the range
+included, else bytes a truncation cut off, else zeros. A dropped write can
+thus come back as the stale bytes of a later write to the same range; the
+image is the one that applying the earlier write and dropping the later one
+leaves, an outcome the model allows anyway
+(`sim::tests::stale_bytes_include_an_earlier_pending_write`). A fuse
 fails the k-th storage call from now, either with an I/O error that has no
 effect or with a crash of the disk. Every outcome has a test named after it
 in `src/sim/tests.rs`.
@@ -60,8 +64,9 @@ can drop dirty pages after a failed fsync while reads keep serving them
 [LWN](https://lwn.net/Articles/752063/)), and the simulator does not model
 that. The log does what a process can: after any I/O error it refuses every
 call until it is opened again
-(`log::tests::failed_flush_keeps_the_watermark_and_poisons`). Section 7
-states what is left.
+(`log::tests::failed_flush_keeps_the_watermark_and_poisons`;
+`sim::tests::failed_sync_leaves_writes_pending` pins the simulator's side).
+Section 7 states what is left.
 
 ## 3. Format
 
@@ -209,14 +214,17 @@ What the answers changed:
 Each bug of handoff section 8.2 is kept as a patch in `seeded-bugs/`.
 `git apply` seeds it, `git apply -R` reverts it. Under D1 C, bugs 4 and 6
 read "flush" for "sync". The catching command of bugs 2 to 6 is
-`PROPTEST_CASES=100000 cargo test --all-features --test properties`; the
-case counts are those of the recorded run, since every run draws new cases.
+`PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 PROPTEST_CASES=100000 cargo test
+--all-features --test properties`; the switch keeps the bug's seed out of
+`proptest-regressions/`. The case counts are those of the recorded run,
+since every run draws new cases. The catching command of bug 1 is
+`cargo test --all-features --lib a_stale_frame_with_a_matching_index_is_rejected`.
 
 | # | Bug | Caught by | Failing case | Failure |
 |---|---|---|---|---|
 | 1 | CRC not chained | directed test `log::tests::a_stale_frame_with_a_matching_index_is_rejected` | (built by hand) | I1: `R = [xxxxxxxx, old]`, the stale `old` came back |
 | 2 | No open marker | property run | 13,886 | I1: `R [ab, ""] is not a prefix of A [ab, a, ""]` |
-| 3 | Recovery leaves the faulty tail in place | property run | 1 | open after a modelled crash fails: "synced frame at offset 81 changed" |
+| 3 | Recovery leaves the faulty tail in place | property run | 1 | the next open fails (I3): "synced frame at offset 81 changed" |
 | 4 | Flush does not reach storage | property run | 1 | I2: `R holds 0 records, the last flush covered 1` |
 | 5 | Header and first marker under one sync | property run | 135 | open after a crash during creation fails: "invalid log header" |
 | 6 | No poison after a failed flush | property run | 4 | I7: `read returned Ok(Some([]))` |
@@ -270,28 +278,40 @@ Known limits:
 
 - **Unbounded growth (D3 A).** One file, never pruned: the log grows until
   the disk is full. Only recovery shortens it, at a fault above the
-  frontier.
+  frontier: the one `truncate` call of `src/log.rs` sits in `open`
+  (`grep -n truncate src/log.rs`).
 - **One marker frame per start.** Every open appends 25 bytes
   (`log::tests::every_open_appends_a_synced_marker`).
 - **Offset table in memory.** One entry per record, its offset and the CRC
-  it chains to, 16 bytes with padding: a log of a billion records needs
-  16 GB of memory to open.
+  it chains to, 16 bytes with padding
+  (`log::tests::an_offset_table_entry_takes_16_bytes`): a log of a billion
+  records needs 16 GB of memory to open.
 - **Failed syncs.** The simulator lets a later sync persist what a failed
-  one left pending (section 2). Against a kernel that drops dirty pages
-  after a failed fsync, a process that reopens the log in the same boot can
-  read records the disk never got; a reboot clears that state.
-- **Rot is detected, not repaired.** A changed byte below the frontier fails
-  `open` with its offset (`log::tests::a_changed_synced_byte_fails_open`).
+  one left pending (section 2,
+  `sim::tests::failed_sync_leaves_writes_pending`). Against a kernel that
+  drops dirty pages after a failed fsync, a process that reopens the log in
+  the same boot can read records the disk never got; a reboot clears that
+  state.
+- **Rot is detected, not repaired.** A changed byte in a frame below the
+  frontier fails `open` with that frame's offset
+  (`log::tests::a_changed_synced_byte_fails_open`). A damaged slot falls
+  back to the other one
+  (`log::tests::a_torn_newer_slot_falls_back_to_the_other`); with both
+  slots damaged no frontier is left, and `open` cuts at the damaged frame
+  as D2 A would (`log::tests::losing_both_slots_cuts_a_damaged_synced_frame`).
   A frame that changes after open fails its read with `Error::Corrupt` and
   leaves the log usable (`log::tests::a_changed_frame_fails_read`).
 - **Index space.** `append` refuses a record whose successor index would not
   fit in a `u64`, so the next marker always has an index
   (`log::tests::index_space_runs_out`).
 - **Simulator.** Stale bytes reach one write back: what the range held just
-  before the write. The simulated disk holds at most 1 GiB
+  before the write was issued, nothing older (`sim::tests::outcome_stale`,
+  `sim::tests::stale_bytes_include_an_earlier_pending_write`). The
+  simulated disk holds at most 1 GiB
   (`sim::tests::span_beyond_the_disk_fails`).
 - **Fuzz depth.** How far the fuzzers get past the CRC checks is not
-  measured; `cargo fuzz coverage` needs the nightly `llvm-tools` component.
+  measured; `cargo +nightly fuzz coverage decode` needs the nightly
+  `llvm-tools` component and fails without it.
 
 ## 8. Next steps
 

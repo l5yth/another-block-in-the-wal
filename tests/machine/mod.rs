@@ -74,13 +74,14 @@ pub struct Machine {
     poisoned: bool,
 }
 
-/// The payloads of every record of `log`.
-fn payloads(log: &Log<SimStorage>) -> Result<Vec<Vec<u8>>, String> {
+/// The payloads of every record of `log`; a failed read names the
+/// invariant whose check needed it.
+fn payloads(log: &Log<SimStorage>, invariant: &str) -> Result<Vec<Vec<u8>>, String> {
     log.iter_from(0)
         .map(|record| {
             record
                 .map(|record| record.payload)
-                .map_err(|error| format!("read failed: {error}"))
+                .map_err(|error| format!("{invariant}: read failed: {error}"))
         })
         .collect()
 }
@@ -134,7 +135,7 @@ impl Machine {
             Err(error) => {
                 ensure!(
                     self.fuse.is_some() && self.sim.blown(),
-                    "open failed without an injected fault: {error}"
+                    "I1 to I3: open failed without an injected fault: {error}"
                 );
                 self.fuse = None;
                 return Ok(());
@@ -153,7 +154,7 @@ impl Machine {
             "I3: opening again found {:?}",
             recovery.fault
         );
-        let records = payloads(&twin)?;
+        let records = payloads(&twin, "I3")?;
         ensure!(
             log.len() == records.len() as u64,
             "I3: opening again changed R from {} to {} records",
@@ -202,7 +203,7 @@ impl Machine {
                 self.appended.push(payload.to_vec());
                 Ok(())
             }
-            Err(error) => self.fault(&error, Some(payload)),
+            Err(error) => self.fault(&error, Some(payload), "I4: append"),
         }
     }
 
@@ -224,17 +225,18 @@ impl Machine {
                 self.synced = self.appended.len();
                 Ok(())
             }
-            Err(error) => self.fault(&error, None),
+            Err(error) => self.fault(&error, None, "I2: flush"),
         }
     }
 
     /// A call failed: only the armed fuse may cause that. A crash fuse took
     /// the process down with the disk, after an append that may persist; an
-    /// error fuse poisoned the log.
-    fn fault(&mut self, error: &Error, payload: Option<&[u8]>) -> Result<(), String> {
+    /// error fuse poisoned the log. `call` names the call and the invariant
+    /// a spurious failure breaks.
+    fn fault(&mut self, error: &Error, payload: Option<&[u8]>, call: &str) -> Result<(), String> {
         ensure!(
             self.fuse.is_some() && self.sim.blown() && matches!(error, Error::Io(_)),
-            "a call failed without an injected fault: {error}"
+            "{call} failed without an injected fault: {error}"
         );
         if let Some(Fuse::Crash(_)) = self.fuse.take() {
             self.appended.extend(payload.map(<[u8]>::to_vec));
@@ -245,11 +247,18 @@ impl Machine {
         Ok(())
     }
 
-    /// Checks I5 and I7 on the running log, and that `durable_len` is `s`.
+    /// Checks I5 and I7 on the running log, and that `durable_len` is `s`,
+    /// poisoned or not: a failed call never moves the watermark.
     fn check(&mut self) -> Result<(), String> {
         let Some(log) = self.log.as_mut() else {
             return Ok(());
         };
+        ensure!(
+            log.durable_len() == self.synced as u64,
+            "I2: durable_len {} is not s {}",
+            log.durable_len(),
+            self.synced
+        );
         if self.poisoned {
             let read = log.read(self.options.base_index);
             ensure!(
@@ -269,19 +278,13 @@ impl Machine {
             return Ok(());
         }
         ensure!(
-            log.durable_len() == self.synced as u64,
-            "durable_len {} is not s {}",
-            log.durable_len(),
-            self.synced
-        );
-        ensure!(
             log.len() == self.appended.len() as u64,
-            "len {} is not len(A) {}",
+            "I5: len {} is not len(A) {}",
             log.len(),
             self.appended.len()
         );
         if self.fuse.is_none() {
-            let records = payloads(log)?;
+            let records = payloads(log, "I5")?;
             ensure!(
                 records == self.appended,
                 "I5: iteration returned {records:?}, A is {:?}",

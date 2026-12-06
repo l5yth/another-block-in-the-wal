@@ -25,7 +25,7 @@ use another_block_in_the_wal::sim::{Crash, Fuse, Gap, Outcome};
 use machine::{Machine, Op};
 use proptest::collection::vec;
 use proptest::prelude::*;
-use proptest::test_runner::{FileFailurePersistence, TestCaseError};
+use proptest::test_runner::{FailurePersistence, FileFailurePersistence, TestCaseError};
 
 /// Base index 7, so indices and positions differ, and a cap of 64 bytes.
 const OPTIONS: Options = Options {
@@ -75,15 +75,22 @@ fn op() -> impl Strategy<Value = Op> {
     ]
 }
 
+/// The default configuration, with the seeds of failing cases kept where
+/// the unit tests keep theirs. The case count comes from PROPTEST_CASES, and
+/// PROPTEST_DISABLE_FAILURE_PERSISTENCE turns the seed file off, as runs
+/// against a seeded bug do.
+fn config() -> ProptestConfig {
+    let default = ProptestConfig::default();
+    let persist = default.failure_persistence.is_some();
+    let file = FileFailurePersistence::Direct("proptest-regressions/properties.txt");
+    ProptestConfig {
+        failure_persistence: persist.then(|| Box::new(file) as Box<dyn FailurePersistence>),
+        ..default
+    }
+}
+
 proptest! {
-    // Seeds of failing cases go where the unit tests put theirs; the case
-    // count comes from PROPTEST_CASES.
-    #![proptest_config(ProptestConfig {
-        failure_persistence: Some(Box::new(FileFailurePersistence::Direct(
-            "proptest-regressions/properties.txt",
-        ))),
-        ..ProptestConfig::default()
-    })]
+    #![proptest_config(config())]
 
     /// I1 to I5 and I7 hold after every step of every sequence.
     #[test]
