@@ -13,9 +13,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The directed test of the flusher thread (SPEC D1 C, ACCEPTANCE C7): it
-//! flushes on its own, a failed flush poisons the log, and dropping the
-//! flusher stops and joins the thread.
+//! The directed tests of the flusher thread (SPEC D1 C, ACCEPTANCE C7): it
+//! flushes on its own, a failed flush poisons the log, dropping the flusher
+//! stops and joins the thread, and a poisoned lock is reported.
 
 #![allow(clippy::arithmetic_side_effects)]
 
@@ -103,7 +103,8 @@ fn flusher_advances_the_watermark() {
     assert!(eventually(|| flusher.lock().unwrap().durable_len() == 1));
 }
 
-/// A sync that fails inside the thread poisons the log for every later call.
+/// A sync that fails inside the thread poisons the log: `append`, `flush`
+/// and `read` then fail on it, and `iter_from` yields only errors.
 #[test]
 fn failed_flush_poisons_the_log() {
     let storage = MemStorage::default();
@@ -116,6 +117,10 @@ fn failed_flush_poisons_the_log() {
     )));
     let append = flusher.lock().unwrap().append(b"more");
     assert!(matches!(append, Err(Error::Poisoned)));
+    let flush = flusher.lock().unwrap().flush();
+    assert!(matches!(flush, Err(Error::Poisoned)));
+    let items: Vec<_> = flusher.lock().unwrap().iter_from(0).collect();
+    assert!(matches!(items.as_slice(), [Err(Error::Poisoned)]));
     assert_eq!(flusher.lock().unwrap().durable_len(), 0);
 }
 

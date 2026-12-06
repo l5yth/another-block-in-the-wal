@@ -119,6 +119,19 @@ fn stale_bytes_include_an_earlier_pending_write() {
     assert_eq!(images, [b"aaaa".to_vec(), b"aaaa".to_vec()]);
 }
 
+/// Stale bytes reach one write back: after two synced writes to a range, a
+/// stale third write brings back the second, never the first, although the
+/// range held it earlier in the life of the file (DESIGN.md section 7).
+#[test]
+fn stale_bytes_reach_one_write_back() {
+    let mut sim = synced(b"aaaa");
+    sim.write_at(0, b"bbbb").unwrap();
+    sim.sync().unwrap();
+    sim.write_at(0, b"cccc").unwrap();
+    crash(&sim, &[Outcome::Stale], Gap::Stale);
+    assert_eq!(sim.image(), b"bbbb");
+}
+
 /// Reorder: a later write persists while an earlier one is dropped.
 #[test]
 fn outcome_reorder() {
