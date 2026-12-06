@@ -99,6 +99,26 @@ fn outcome_stale() {
     assert_eq!(sim.image(), b"abcdefgh");
 }
 
+/// Stale bytes are what the range held when the write was issued, an
+/// earlier pending write to it included: dropping that earlier write and
+/// making the later one stale leaves the image that applying the earlier
+/// write and dropping the later one leaves (DESIGN.md section 2).
+#[test]
+fn stale_bytes_include_an_earlier_pending_write() {
+    let images = [
+        [Outcome::Drop, Outcome::Stale],
+        [Outcome::Apply, Outcome::Drop],
+    ]
+    .map(|outcomes| {
+        let mut sim = SimStorage::new();
+        sim.write_at(0, b"aaaa").unwrap();
+        sim.write_at(0, b"bbbb").unwrap();
+        crash(&sim, &outcomes, Gap::Stale);
+        sim.image()
+    });
+    assert_eq!(images, [b"aaaa".to_vec(), b"aaaa".to_vec()]);
+}
+
 /// Reorder: a later write persists while an earlier one is dropped.
 #[test]
 fn outcome_reorder() {
@@ -220,6 +240,19 @@ fn sync_makes_pending_durable() {
     assert_eq!(sim.pending(), 0);
     crash(&sim, &[], Gap::Stale);
     assert_eq!(sim.image(), b"ab");
+}
+
+/// A failed sync has no effect: the pending writes stay pending, and a later
+/// sync may still make them durable (DESIGN.md sections 2 and 7).
+#[test]
+fn failed_sync_leaves_writes_pending() {
+    let mut sim = SimStorage::new();
+    sim.write_at(0, b"abc").unwrap();
+    sim.arm_fuse(0, Fuse::Error);
+    assert!(sim.sync().is_err());
+    assert_eq!((sim.pending(), sim.durable()), (1, Vec::new()));
+    sim.sync().unwrap();
+    assert_eq!((sim.pending(), sim.durable()), (0, b"abc".to_vec()));
 }
 
 /// Offsets past the simulated disk fail instead of exhausting memory.
