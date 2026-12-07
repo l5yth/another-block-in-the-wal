@@ -116,6 +116,20 @@ It shares no code with zksync-os-server.
 
 ## Provenance
 
+A work sample, built 4 to 6 December 2026 in eight hours of my own time.
+Fable 5.2 drafted the handoff. Claude Code (Opus 5.5) wrote the code, the tests and the documents.
+I chose the component, took decisions D1 to D3, and opened and merged every pull request.
+Git records me as the author of every commit.
+
+| Part | Origin | Where |
+|---|---|---|
+| Handoff: crash model, first format, invariants, seeded bugs | Fable 5.2, at my request | `replay-log-handoff.md` |
+| Decisions D1 to D3, and the plan amended for D1 C and D2 C | me | `DESIGN.md` section 5 |
+| Code, tests, fuzz targets, `README.md`, `DESIGN.md` | Claude Code (Opus 5.5) | pull requests 1 to 6 |
+| Review, 5 rounds | Claude Code review agents (Opus 5.5) | not published |
+
+Sources I read for the design: the log formats of LevelDB and RocksDB, the PostgreSQL wiki and LWN on fsync errors, the zksync-os-server database design page.
+
 ## License
 
 Apache-2.0. See `LICENSES/Apache-2.0.txt`.
